@@ -1,5 +1,5 @@
 
-name: Build Android APK
+name: Build Gorrila Gore Android APK
 
 on:
   workflow_dispatch:
@@ -12,33 +12,83 @@ permissions:
 
 jobs:
   build:
+    name: Build Android VR APK
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Install Godot
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Godot 4.3
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
           sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
           sudo chmod +x /usr/local/bin/godot
+          godot --version
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)
 
-      - name: Import project
-        run: godot --headless --editor --path . --quit
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Android SDK manager was not found."
+            exit 1
+          fi
 
-      - name: Export APK
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+      - name: Install Godot Android export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          unzip -q Godot_v4.3-stable_export_templates.tpz -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Verify project
+        run: |
+          if [ ! -f project.godot ]; then
+            echo "ERROR: project.godot was not found in the repository root."
+            exit 1
+          fi
+
+          if [ ! -f export_presets.cfg ]; then
+            echo "ERROR: export_presets.cfg is missing."
+            echo "Create an Android export preset named Android in Godot."
+            exit 1
+          fi
+
+      - name: Import Godot project
+        run: |
+          godot --headless --editor --path . --quit
+
+      - name: Build Android APK
         run: |
           mkdir -p build
-          godot --headless --path . --export-debug Android build/GorrilaGore.apk
+          godot --headless \
+            --path . \
+            --export-debug "Android" \
+            build/GorrilaGore.apk
+
+          test -s build/GorrilaGore.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: GorrilaGore-APK
+          name: GorrilaGore-Android-VR-APK
           path: build/GorrilaGore.apk
           if-no-files-found: error
+          retention-days: 14
