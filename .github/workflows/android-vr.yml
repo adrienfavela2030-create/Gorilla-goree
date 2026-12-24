@@ -1,5 +1,5 @@
 
-name: Build Gorrila Gore Android APK
+name: Gorrila Gore Android VR Build
 
 on:
   workflow_dispatch:
@@ -12,20 +12,44 @@ permissions:
 
 jobs:
   build:
-    name: Build Android VR APK
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout project
+      - name: Download repository files
         uses: actions/checkout@v4
 
-      - name: Install Java 17
+      - name: Extract project ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No ZIP found in repository."
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -oq "$ZIP_FILE" -d extracted
+
+          PROJECT_FILE=$(find extracted -name project.godot -type f | head -n 1)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: ZIP does not contain project.godot."
+            find extracted -maxdepth 3 -type f | head -50
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Godot project found at: $PROJECT_DIR"
+
+      - name: Install Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Godot 4.3
+      - name: Install Godot
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
@@ -33,53 +57,39 @@ jobs:
           sudo chmod +x /usr/local/bin/godot
           godot --version
 
-      - name: Set up Android SDK
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android packages
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           SDKMANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "Android SDK manager was not found."
-            exit 1
-          fi
-
           yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-          "$SDKMANAGER" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
-
-      - name: Install Godot Android export templates
+      - name: Install Godot export templates
         run: |
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
           unzip -q Godot_v4.3-stable_export_templates.tpz -d /tmp/godot-templates
           cp -a /tmp/godot-templates/templates/. ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Verify project
+      - name: Check export preset
         run: |
-          if [ ! -f project.godot ]; then
-            echo "ERROR: project.godot was not found in the repository root."
+          test -f "$PROJECT_DIR/export_presets.cfg" || {
+            echo "ERROR: Android export preset is missing."
             exit 1
-          fi
+          }
 
-          if [ ! -f export_presets.cfg ]; then
-            echo "ERROR: export_presets.cfg is missing."
-            echo "Create an Android export preset named Android in Godot."
-            exit 1
-          fi
-
-      - name: Import Godot project
+      - name: Import project
         run: |
-          godot --headless --editor --path . --quit
+          godot --headless --editor --path "$PROJECT_DIR" --quit
 
-      - name: Build Android APK
+      - name: Build APK
         run: |
           mkdir -p build
           godot --headless \
-            --path . \
+            --path "$PROJECT_DIR" \
             --export-debug "Android" \
             build/GorrilaGore.apk
 
@@ -88,7 +98,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: GorrilaGore-Android-VR-APK
+          name: GorrilaGore-Android-APK
           path: build/GorrilaGore.apk
           if-no-files-found: error
-          retention-days: 14
